@@ -1,0 +1,10 @@
+groups:
+  - name: guestbook
+    rules:
+      - alert: HighRequestRate
+        expr: sum(rate(http_requests_total{job="guestbook",path="/messages"}[30s])) > 10
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "High guestbook request rate"
