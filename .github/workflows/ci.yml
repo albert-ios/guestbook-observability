@@ -1,0 +1,60 @@
+name: Acceptance
+
+on: [push, pull_request]
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start stack
+        run: |
+          printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+          docker compose up --build -d
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/ready; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Health and readiness
+        run: |
+          curl -fsS http://localhost:8000/health
+          curl -fsS http://localhost:8000/ready
+          docker compose stop db
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/ready)" = 503
+          docker compose start db
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:8000/ready; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Metrics and dashboards
+        run: |
+          curl -fsS http://localhost:8000/metrics | grep http_requests_total
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9090/api/v1/targets | jq -e '.data.activeTargets[] | select(.labels.job == "guestbook" and .health == "up")'; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:9090/api/v1/targets | jq -e '.data.activeTargets[] | select(.labels.job == "guestbook" and .health == "up")'
+          curl -fsS http://localhost:3000/api/dashboards/uid/guestbook-red | jq -e '.dashboard.panels | length == 3'
+      - name: Load and alert
+        run: |
+          docker run --rm --network host -v "$PWD/load-test.js:/load-test.js:ro" grafana/k6:1.2.3 run /load-test.js &
+          pid=$!
+          for i in $(seq 1 35); do
+            if curl -fsS http://localhost:9090/api/v1/alerts | jq -e '.data.alerts[] | select(.labels.alertname == "HighRequestRate" and .state == "firing")' && docker compose logs app | grep '"alert_received"'; then
+              wait "$pid"
+              exit 0
+            fi
+            sleep 2
+          done
+          wait "$pid"
+          exit 1
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail=100
+      - name: Stop
+        if: always()
+        run: docker compose down -v

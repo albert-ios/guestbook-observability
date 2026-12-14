@@ -7,11 +7,9 @@ dependencies = [
     "uvicorn",
     "psycopg[binary]",
     "pydantic-settings",
+    "structlog>=25,<26",
+    "prometheus-client>=0.21,<1",
 ]
 
 [dependency-groups]
-dev = [
-    "pytest",
-    "httpx",
-    "ruff",
-]
+dev = ["pytest", "httpx", "ruff"]
